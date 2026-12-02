@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 import numpy as np
+import torch
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -241,8 +242,10 @@ async def run_forecast(request: ForecastRequest):
 
         # Future forecast
         future_steps = request.forecast_steps
-        last_sequence = data_dict["X_test"][-1:]  # Last test sequence
-        future_forecast = trainer.forecast_future(last_sequence, future_steps)
+        last_sequence = data_dict["X_test"][-1:]  # Last test sequence (numpy array)
+        # Convert to tensor for forecast_future
+        last_sequence_tensor = torch.from_numpy(last_sequence).float().to(device)
+        future_forecast = trainer.forecast_future(last_sequence_tensor, future_steps)
         future_forecast_orig = scaler.inverse_transform(future_forecast)
 
         # Prepare response
