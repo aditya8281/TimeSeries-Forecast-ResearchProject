@@ -1,26 +1,28 @@
 # Dockerfile for Time-Series Forecasting Application
 # Supports both CPU and GPU (CUDA) builds
+# Usage:
+#   CPU:  docker build --target cpu -t timeseries-forecast .
+#   GPU:  docker build --target gpu -t timeseries-forecast:gpu .
 
-# Build stage
+# ─── Build Stage ─────────────────────────────────────────────────────────
 FROM python:3.11-slim as builder
 
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-# Set working directory
 WORKDIR /app
 
 # Copy project files
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
-# Install dependencies
+# Install dependencies (CPU torch from PyPI)
 RUN uv sync --frozen --no-dev
 
-# Runtime stage - CPU version
+# ─── CPU Runtime Stage ───────────────────────────────────────────────────
 FROM python:3.11-slim as cpu
 
-# Install system dependencies
+# System dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
@@ -31,24 +33,21 @@ COPY --from=builder /root/.cache/uv /root/.cache/uv
 
 WORKDIR /app
 
-# Create non-root user
+# Non-root user
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Expose port
 EXPOSE 8000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:8000/api/health || exit 1
 
-# Run application
 CMD ["uv", "run", "python", "-m", "src.main"]
 
-# Runtime stage - GPU version (CUDA 12.1)
+# ─── GPU Runtime Stage (CUDA 12.1) ──────────────────────────────────────
 FROM nvidia/cuda:12.1-runtime-ubuntu22.04 as gpu
 
-# Install Python and system dependencies
+# Python + system deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3.11 \
     python3.11-venv \
@@ -56,34 +55,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Create symlinks for python
+# Python symlinks
 RUN ln -sf /usr/bin/python3.11 /usr/bin/python \
     && ln -sf /usr/bin/python3.11 /usr/bin/python3
 
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-# Set working directory
 WORKDIR /app
 
-# Copy project files (not from builder, we need to reinstall with CUDA)
+# Copy project files
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
-# Install dependencies with CUDA support
+# Install CUDA PyTorch first, then sync remaining deps
 RUN uv pip install --system torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121 && \
     uv sync --frozen --no-dev
 
-# Create non-root user
+# Non-root user
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Expose port
 EXPOSE 8000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:8000/api/health || exit 1
 
-# Run application
 CMD ["uv", "run", "python", "-m", "src.main"]
