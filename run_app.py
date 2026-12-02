@@ -197,14 +197,61 @@ def install_pytorch(cuda: bool, index_url: Optional[str] = None) -> bool:
     log_error(f"PyTorch installation failed: {err}")
     return False
 
-def sync_dependencies(project_root: Path) -> bool:
-    """Run uv sync to install all dependencies from pyproject.toml."""
-    log_info("Syncing dependencies with uv...")
-    code, out, err = run_cmd(["uv", "sync"], cwd=project_root, capture=False)
-    if code == 0:
-        log_ok("Dependencies synced")
+def create_venv(project_root: Path, python_exe: str) -> bool:
+    """Create a virtual environment using Python's built-in venv module."""
+    venv_path = project_root / ".venv"
+    pyvenv_cfg = venv_path / "pyvenv.cfg"
+    
+    if venv_path.exists() and pyvenv_cfg.exists():
+        log_info("Virtual environment already exists")
         return True
-    log_error(f"uv sync failed: {err}")
+    
+    if venv_path.exists():
+        log_warn("Found incomplete venv, recreating...")
+        # Try to remove the incomplete venv
+        if os.name == "nt":
+            # On Windows, try multiple approaches to remove locked directory
+            # First try cmd rmdir
+            run_cmd(["cmd", "/c", "rmdir", "/s", "/q", str(venv_path)], capture=False)
+            # If that fails, try PowerShell with force
+            if venv_path.exists():
+                run_cmd(["powershell", "-Command", f"Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '{venv_path}'"], capture=False)
+            # If still exists, try rename approach
+            if venv_path.exists():
+                old_path = venv_path.with_name(".venv_old")
+                if old_path.exists():
+                    run_cmd(["cmd", "/c", "rmdir", "/s", "/q", str(old_path)], capture=False)
+                try:
+                    venv_path.rename(old_path)
+                except Exception:
+                    pass
+        else:
+            import shutil
+            try:
+                shutil.rmtree(venv_path)
+            except Exception as e:
+                log_error(f"Failed to remove incomplete venv: {e}")
+                return False
+    
+    log_info("Creating virtual environment with Python's venv module...")
+    # Use Python's built-in venv module - most reliable cross-platform
+    code, out, err = run_cmd([python_exe, "-m", "venv", ".venv", "--clear"], cwd=project_root, capture=False)
+    if code == 0:
+        log_ok("Virtual environment created")
+        return True
+    log_error(f"Failed to create venv: {err}")
+    return False
+
+
+def install_dependencies(project_root: Path) -> bool:
+    """Install dependencies using uv pip into the venv."""
+    log_info("Installing dependencies with uv...")
+    # uv pip install will automatically use the project's .venv
+    code, out, err = run_cmd(["uv", "pip", "install", "-e", "."], cwd=project_root, capture=False)
+    if code == 0:
+        log_ok("Dependencies installed")
+        return True
+    log_error(f"Dependency installation failed: {err}")
     return False
 
 def verify_imports() -> bool:
@@ -274,7 +321,7 @@ def main():
     else:
         log_warn("No NVIDIA GPU detected (or drivers not installed)")
 
-    # 3) Check uv
+    # 3) Check uv (for CUDA PyTorch installs if needed)
     log_step("3. Package Manager (uv)")
     if not check_uv():
         log_warn("uv not found")
@@ -287,28 +334,34 @@ def main():
     # 4) Create .env if needed
     create_env_if_missing(project_root)
 
-    # 5) Sync Dependencies (creates .venv with CPU PyTorch)
+    # 5) Create venv and install dependencies
+    system_python = sys.executable
     if not args.skip_deps:
-        log_step("5. Dependency Sync")
-        # Pin Python 3.11 for uv to match system Python
-        run_cmd(["uv", "python", "pin", "3.11"], cwd=project_root)
-        if not sync_dependencies(project_root):
-            log_error("Dependency sync failed")
+        log_step("5. Dependency Setup")
+        if not create_venv(project_root, system_python):
+            sys.exit(1)
+        if not install_dependencies(project_root):
             sys.exit(1)
     else:
-        log_step("5. Dependency Sync (skipped)")
+        log_step("5. Dependency Setup (skipped)")
 
-    # 6) PyTorch / CUDA Decision & Upgrade in .venv
+    # Determine venv python path
+    if os.name == "nt":
+        venv_python = str(project_root / ".venv" / "Scripts" / "python.exe")
+    else:
+        venv_python = str(project_root / ".venv" / "bin" / "python")
+
+    # 6) PyTorch / CUDA Decision & Upgrade
     log_step("6. PyTorch & CUDA Setup")
-    # Check PyTorch in the uv environment
-    code, out, err = run_cmd(["uv", "run", "python", "-c", "import torch; print(torch.__version__, torch.cuda.is_available())"])
+    # Check PyTorch in the venv
+    code, out, err = run_cmd([venv_python, "-c", "import torch; print(torch.__version__, torch.cuda.is_available())"])
     if code == 0:
         parts = out.strip().split()
         torch_ver = parts[0] if parts else "unknown"
         torch_cuda = "True" in out
         log_info(f"Current PyTorch (in .venv): {torch_ver} (CUDA: {'yes' if torch_cuda else 'no'})")
     else:
-        log_warn("Could not detect PyTorch in uv environment")
+        log_warn("Could not detect PyTorch in venv")
         torch_ver = "unknown"
         torch_cuda = False
 
@@ -338,7 +391,7 @@ def main():
         cuda_idx_url = get_cuda_index_url(cuda_driver_ver)
         log_info(f"Installing CUDA PyTorch in .venv from {cuda_idx_url}...")
         code, out, err = run_cmd(
-            ["uv", "pip", "install", "torch", "torchvision", "torchaudio", "--index-url", cuda_idx_url],
+            [venv_python, "-m", "pip", "install", "torch", "torchvision", "torchaudio", "--index-url", cuda_idx_url],
             cwd=project_root, capture=False
         )
         if code == 0:
@@ -350,7 +403,7 @@ def main():
 
     # 8) Verify
     log_step("7. Verification")
-    code, out, err = run_cmd(["uv", "run", "python", "-c", "import torch, fastapi, uvicorn, numpy, pandas, sklearn, pydantic, matplotlib, plotly; print('OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"])
+    code, out, err = run_cmd([venv_python, "-c", "import torch, fastapi, uvicorn, numpy, pandas, sklearn, pydantic, matplotlib, plotly; print('OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"])
     if code == 0:
         log_ok(out.strip())
     else:
@@ -375,12 +428,12 @@ def main():
     print(f"{Colors.GREEN}|  Docs:    http://localhost:{port}/docs{Colors.END}")
     print(f"{Colors.GREEN}+-----------------------+{Colors.END}\n")
 
-    # Run uvicorn via uv (uses .venv)
+    # Run uvicorn via venv python
     os.environ["PORT"] = str(port)
     os.environ["HOST"] = args.host
 
     cmd = [
-        "uv", "run", "python", "-m", "uvicorn",
+        venv_python, "-m", "uvicorn",
         "src.main:app",
         "--host", args.host,
         "--port", str(port),
