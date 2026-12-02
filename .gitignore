@@ -1,0 +1,157 @@
+# Python / uv / Virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.pytest_cache/
+.pytest_cache/**
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.ruff_cache/
+.uv/
+uv.lock
+*.egg-info/
+*.egg
+dist/
+build/
+*.whl
+
+# Node.js / Frontend (if applicable)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.eslintcache
+.stylelintcache
+*.tsbuildinfo
+next/
+out/
+dist/
+build/
+*.local
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+*.sublime-project
+
+# OS artifacts
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Environment files (secrets, local config)
+.env
+.env.local
+.env.*.local
+.env.production
+.env.staging
+
+# Datasets (large, generated, or sensitive)
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.h5
+*.hdf5
+*.npz
+*.npy
+data/
+datasets/
+*.db
+*.sqlite
+*.sqlite3
+
+# Model weights, checkpoints, training artifacts
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.model
+*.weights
+*.onnx
+wandb/
+mlruns/
+tensorboard/
+logs/
+*.log
+*.out
+*.err
+
+# Docker
+.docker/
+docker-compose.override.yml
+
+# OS / Editor temp files
+*.tmp
+*.temp
+*.swp
+*.swo
+
+# Coverage / Profiling
+.coverage
+.coverage.*
+htmlcov/
+prof/
+*.prof
+
+# Type checking
+.mypy_cache/
+.dmypy.json
+.pyre/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Backup files
+*~
+*.bak
+*.backup
+
+# Requirements (generated)
+requirements.txt
+requirements-*.txt
+constraints.txt
+
+# Generated scripts
+run_app.bat
+run_app.sh
+
+# Documentation build
+docs/_build/
+docs/.vitepress/dist/
+site/
+
+# Misc
+*.pid
+*.lock
+*.sock
