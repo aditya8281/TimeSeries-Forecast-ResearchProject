@@ -1,180 +1,218 @@
 # Time-Series Forecasting
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.109%2B-009688)](https://fastapi.tiangolo.com/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C)](https://pytorch.org/)
-[![uv](https://img.shields.io/badge/uv-0.1%2B-purple)](https://github.com/astral-sh/uv)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+A FastAPI-based web application for multivariate time-series forecasting with GPU acceleration support. The project provides a complete pipeline: synthetic data generation, configurable preprocessing, multiple neural network architectures (LSTM, GRU, Transformer), training with early stopping and learning rate scheduling, and interactive visualization via Plotly.
 
-A fully offline, cross-platform time-series forecasting web application with GPU acceleration support. Built for researchers and practitioners who need to experiment with deep learning architectures for multivariate time-series prediction without cloud dependencies.
+## Capabilities
 
-## ✨ Features
+- **Data generation**: Synthetic multivariate time series with configurable patterns (sinusoidal, random walk, AR, mixed), trend, seasonality, and noise
+- **Preprocessing**: Per-channel scaling (Standard, MinMax, Robust), differencing for non-stationary data, sliding window sequence generation with configurable stride, train/validation/test splits
+- **Models**: LSTM, GRU, Transformer (encoder-only or encoder-decoder), plus attention-augmented variants; all share a common `ModelConfig` interface
+- **Training**: AdamW optimizer, MSE loss, multiple LR schedulers (ReduceLROnPlateau, CosineAnnealing, OneCycleLR), gradient clipping, early stopping, checkpointing
+- **Inference**: Autoregressive multi-step forecasting with inverse transform to original scale
+- **Visualization**: Interactive Plotly charts served via REST endpoints and a browser UI
+- **GPU support**: Automatic CUDA detection with CPU fallback; Windows launcher script handles CUDA PyTorch installation
 
-- **Multivariate Time-Series Support** — Process multiple aligned channels (e.g., 400 timesteps × 3 channels) with configurable sequence/horizon lengths
-- **Synthetic Data Generator** — Create reproducible time series with configurable patterns (sinusoidal, random walk, AR, mixed), trends, seasonality, and noise
-- **GPU Acceleration** — Automatic CUDA detection with CPU fallback; Windows launcher (`run_app.bat`) offers one-click CUDA PyTorch installation
-- **Interactive Web UI** — Plotly-based visualizations for historical data, predictions, targets, and future forecasts with per-channel toggles
-- **Multiple Architectures** — LSTM, GRU, Transformer (encoder/encoder-decoder), plus attention-augmented variants
-- **Modern Model Improvements** — LayerNorm, residual connections, bidirectional RNNs, flexible output heads (Linear/MLP/Residual), self-attention blocks, learnable positional encodings
-- **Full Training Pipeline** — AdamW optimizer, multiple LR schedulers (Cosine, ReduceLROnPlateau, OneCycleLR), gradient clipping, early stopping, checkpointing
-- **Data Preprocessing** — Per-channel Standard/MinMax/Robust scaling, differencing for non-stationary data, configurable train/val/test splits, stride, data augmentation
-- **Comprehensive Metrics** — MSE, MAE, RMSE tracked per epoch with training curves (log-scale loss, MAE, RMSE)
-- **REST API** — FastAPI endpoints for generation, training, forecasting, health checks, and Plotly chart JSON
-- **Fully Offline** — No cloud APIs or external services required at runtime
-- **Cross-Platform** — Windows, Linux, macOS; Docker support with GPU compose override
-
-## 🏗 Architecture Overview
+## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                           Web UI (Browser)                              │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐   │
-│  │  Dataset    │  │   Model     │  │  Training   │  │  Results    │   │
-│  │  Config     │  │  Config     │  │  Config     │  │  / Plots    │   │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘   │
-└─────────┼────────────────┼────────────────┼────────────────┼──────────┘
-          │                │                │                │
-          ▼                ▼                ▼                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        FastAPI Backend                                  │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────────────┐  │
-│  │ /generate  │ │ /forecast  │ │  /health   │ │ /plot/forecast     │  │
-│  │ /plot/     │ │ /plot/     │ │ /device    │ │ /plot/training     │  │
-│  │ training   │ │            │ │            │ │                    │  │
-│  └────────────┘ └────────────┘ └────────────┘ └────────────────────┘  │
-└────────────────────────────────┬──────────────────────────────────────┘
-                                 │
-          ┌──────────────────────┼──────────────────────┐
-          ▼                      ▼                      ▼
-┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
-│  Data Module    │  │  Models Module  │  │  Trainer Module │
-│  • Generator    │  │  • LSTM         │  │  • TrainingLoop │
-│  • Preprocessing│  │  • GRU          │  │  • Schedulers   │
-│  • Dataset      │  │  • Transformer  │  │  • EarlyStop    │
-│  • DataLoaders  │  │  • Factory      │  │  • Checkpoints  │
-└─────────────────┘  └─────────────────┘  └─────────────────┘
-          │                      │                      │
-          ▼                      ▼                      ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                      PyTorch + CUDA (Device Manager)                    │
-└─────────────────────────────────────────────────────────────────────────┘
+┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
+│   Web UI        │     │   FastAPI        │     │   PyTorch       │
+│   (Plotly.js)   │────▶│   REST API       │────▶│   Models        │
+└─────────────────┘     └────────┬─────────┘     └────────┬────────┘
+                                 │                      │
+                    ┌────────────┼────────────┐          │
+                    ▼            ▼            ▼          ▼
+               ┌─────────┐  ┌───────────┐ ┌────────┐ ┌─────────┐
+               │ Data    │  │ Models    │ │ Trainer│ │ Device  │
+               │ Pipeline│  │ (LSTM/    │ │ Loop   │ │ Manager │
+               │         │  │  GRU/     │ │        │ │         │
+               │         │  │  Transf.) │ │        │ │         │
+               └─────────┘  └───────────┘ └────────┘ └─────────┘
 ```
 
-## 🚀 Quick Start
+**Request flow** (`POST /api/forecast`):
+1. Validate input payload as rectangular 2D array (timesteps × channels)
+2. Preprocess: fit per-channel scaler → create sliding windows → train/val/test split → DataLoaders
+3. Instantiate model from registry via `ModelConfig` → `ForecastingTrainer`
+4. Training loop with validation, LR scheduling, early stopping
+5. Test set evaluation + inverse transform
+6. Autoregressive future forecast
+6. Return predictions, targets, future forecast, metrics, device/model info
 
-### Prerequisites
+## Technology Stack
 
-- **Python 3.11 or 3.12**
-- **[uv](https://github.com/astral-sh/uv)** — Fast Python package installer (recommended) or pip
-- **NVIDIA GPU + CUDA 12.x** (optional, for GPU acceleration)
+| Layer | Technology |
+|-------|------------|
+| API   | FastAPI 0.165+, Uvicorn |
+| ML    | PyTorch 2.1+, NumPy, scikit-learn |
+| Data  | pandas, NumPy |
+| Viz   | Plotly.js 7.2+ (served as static ES modules) |
+| Config| Pydantic Settings, python-dotenv |
+| Packaging | uv, pyproject.toml |
+| Container | Docker multi-stage (CPU/GPU) |
 
-### Installation
+## Repository Structure
+
+```
+timeseries-forecast/
+├── .python-version          # uv Python pin (3.11)
+├── .env.example             # Configuration template
+├── .gitignore
+├── pyproject.toml           # Project metadata, dependencies, tool config
+├── uv.lock                  # Locked dependencies
+├── requirements.txt         # pip-compatible export
+├── run_app.py               # Cross-platform launcher (OS/GPU detection, uv sync, port allocation)
+├── Dockerfile               # Multi-stage: cpu | gpu targets
+├── docker-compose.yml       # CPU deployment
+├── docker-compose.gpu.yml   # GPU override (NVIDIA runtime)
+├── src/
+│   ├── main.py              # FastAPI app, lifespan, static files, port resolution
+│   ├── config.py            # Pydantic Settings (.env → Settings)
+│   ├── models/
+│   │   ├── config.py        # ModelConfig dataclass (all architectures)
+│   │   ├── base.py          # Shared: LayerNorm, ResidualBlock, AttentionBlock, OutputHead
+│   │   ├── lstm.py          # LSTMForecaster (+ attention variant)
+│   │   ├── gru.py           # GRUForecaster (+ attention variant)
+│   │   ├── transformer.py   # TransformerForecaster (encoder / encoder-decoder)
+│   │   ├── factory.py       # MODEL_REGISTRY, create_model()
+│   │   ├── forecasting.py   # Legacy re-exports
+│   │   └── trainer.py       # ForecastingTrainer, TrainingConfig, TrainingMetrics
+│   ├── data/
+│   │   ├── generator.py     # Synthetic data (sinusoidal, RW, AR, mixed)
+│   │   ├── preprocessing.py # Scalers, differencing, sequences, splits
+│   │   └── dataset.py       # PyTorch Dataset/DataLoader
+│   ├── api/
+│   │   ├── routes.py        # REST endpoints
+│   │   └── schemas.py       # Pydantic request/response models
+│   ├── utils/
+│   │   ├── device.py        # DeviceManager (CUDA/CPU, memory info)
+│   │   └── visualization.py # Plotly figure factories
+│   ├── static/              # ES modules (app.js, api.js, charts.js, styles.css)
+│   └── templates/
+│       └── index.html       # Jinja2 template for web UI
+└── tests/
+    ├── test_models.py       # Model registry, forward passes, config validation
+    ├── test_app.py          # API integration tests
+    ├── test_visualization.py# Plotly output validation
+    ├── charts.test.mjs      # JS chart builder unit tests (Node)
+    └── api.test.mjs         # JS API utility tests (Node)
+```
+
+## Prerequisites
+
+- **Python 3.11** (pinned in `.python-version` for uv)
+- **uv** ([install](https://github.com/astral-sh/uv): `curl -LsSf https://astral.sh/uv/install.sh | sh`)
+- **NVIDIA GPU + CUDA 12.x drivers** (optional, for GPU acceleration)
+- **Docker + NVIDIA Container Toolkit** (optional, for containerized GPU deployment)
+
+## Installation
 
 ```bash
-# 1. Install uv (if not already installed)
-# Windows (PowerShell):
-irm https://astral.sh/uv/install.ps1 | iex
-# macOS/Linux:
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# 2. Clone the repository
-git clone https://github.com/yourusername/timeseries-forecast.git
+# Clone
+git clone <repository-url>
 cd timeseries-forecast
 
-# 3. Create virtual environment and install dependencies
+# Install dependencies (creates .venv with CPU PyTorch)
 uv sync
 
-# 4. (Optional) Enable GPU support
-# Windows: run the launcher - detects GPU and offers CUDA PyTorch install
-.\run_app.bat
-
-# Linux/macOS: manual install for your CUDA version
-# See https://pytorch.org/get-started/locally/
-uv pip install torch --index-url https://download.pytorch.org/whl/cu121
+# For GPU: install CUDA PyTorch in the environment
+# Windows: run_app.py handles this interactively
+# Linux/macOS:
+uv pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 ```
 
-> **Note:** `uv sync` installs the CPU build of PyTorch pinned in `uv.lock`. If you install CUDA PyTorch manually, run the launcher again (`run_app.bat` on Windows) — it re-checks on every start and re-offers the CUDA install if needed.
+## Configuration
 
-### Running the Application
+Environment variables (loaded from `.env`, see `.env.example`):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HOST` | `0.0.0.0` | Server bind address |
+| `PORT` | `8000` | Preferred port (auto-increments if busy) |
+| `LOG_LEVEL` | `info` | Logging level |
+| `DEVICE` | `auto` | `auto` \| `cuda` \| `cpu` |
+| `DEFAULT_MODEL_TYPE` | `lstm` | `lstm` \| `gru` \| `transformer` |
+| `DEFAULT_HIDDEN_SIZE` | `128` | Model hidden dimension |
+| `DEFAULT_NUM_LAYERS` | `3` | Recurrent/Transformer layers |
+| `DEFAULT_DROPOUT` | `0.2` | Dropout probability |
+| `DEFAULT_LEARNING_RATE` | `0.001` | Optimizer LR |
+| `DEFAULT_BATCH_SIZE` | `32` | Training batch size |
+| `DEFAULT_EPOCHS` | `100` | Max training epochs |
+| `DEFAULT_SEQUENCE_LENGTH` | `50` | Input window size |
+| `DEFAULT_FORECAST_HORIZON` | `20` | Prediction horizon |
+| `DEFAULT_TRAIN_SPLIT` | `0.8` | Train fraction |
+
+## Running the Application
+
+### Option 1: Python launcher (recommended)
 
 ```bash
-# Windows (recommended): GPU check + optional CUDA PyTorch install + start
-.\run_app.bat
+# Interactive (prompts for CUDA install if GPU detected)
+python run_app.py
 
-# Development mode (auto-reload)
+# Non-interactive (CI/CD)
+python run_app.py --auto-yes
+
+# Force CPU
+python run_app.py --no-cuda
+
+# Skip dependency sync
+python run_app.py --skip-deps
+```
+
+The launcher:
+1. Detects OS and GPU (via `nvidia-smi`)
+2. Checks `uv` availability
+3. Runs `uv sync` (pins Python 3.11)
+4. Detects CUDA PyTorch in `.venv`; offers upgrade if GPU present
+5. Finds free port (starts at 8000)
+6. Starts Uvicorn via `uv run`
+7. Prints both `http://localhost:PORT` and `http://LAN_IP:PORT`
+
+### Option 2: Direct Uvicorn
+
+```bash
 uv run python -m src.main
-
-# Or directly with uvicorn
+# or
 uv run uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Open **http://localhost:8000** in your browser.
+### Option 3: Docker
 
-## 📖 Usage Workflow
-
-### 1. Prepare Data
-- **Generate synthetic data** via the "Dataset" sidebar tab: configure channels, timesteps, pattern type, noise, trend, seasonality
-- **Or upload a CSV** — columns = channels, rows = timesteps (header row optional)
-
-### 2. Configure Preprocessing
-- **Scaler**: Standard (z-score), MinMax [-1,1], Robust (median/IQR), Differencing (1st order), or None
-- **Sequence Length**: Input window size (10–500)
-- **Forecast Horizon**: Steps to predict per sample (1–200)
-- **Train/Val Split**: e.g., 0.8 / 0.1 (test gets the remainder)
-- **Stride**: Step between sequences (1–10)
-- **Augmentation**: Optional Gaussian noise on training samples
-
-### 3. Choose Model & Hyperparameters
-| Model | Best For |
-|-------|----------|
-| **LSTM** | General-purpose sequential modeling |
-| **GRU** | Faster training, similar to LSTM |
-| **Transformer** | Long-range dependencies, attention |
-| **LSTM+Attn** | LSTM with self-attention over sequence |
-| **GRU+Attn** | GRU with self-attention over sequence |
-
-Key hyperparameters exposed in UI:
-- Hidden size (16–1024), Layers (1–8), Dropout (0–0.5)
-- Activation: GELU / ReLU / SiLU / Tanh
-- Bidirectional RNN, LayerNorm, Residual connections
-- Output head: Linear / MLP / Residual MLP
-- Transformer: heads, FFN dim, layers, dropout, encoder-decoder mode, learnable pos encoding
-
-### 4. Configure Training
-- Batch size (8–512), Epochs (1–1000)
-- Weight decay, Gradient clipping
-- LR Scheduler: Plateau / Cosine / OneCycle / None
-- Early stopping: Patience (1–50), Min delta
-
-### 5. Train & Visualize
-- Click **"Start Training"** — live metrics update in the Training tab
-- View **Forecast** tab: historical data, last-sample predictions vs actuals, future forecast
-- View **Training** tab: log-scale loss/MAE/RMSE curves with best-epoch marker
-- Download results: forecast CSV, plot PNG, dataset CSV
-
-## 🔌 API Reference
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/` | GET | Web UI (HTML) |
-| `/api/generate` | POST | Generate synthetic data |
-| `/api/forecast` | POST | Train model + forecast |
-| `/api/plot/forecast` | POST | Forecast Plotly JSON |
-| `/api/plot/training` | POST | Training curves Plotly JSON |
-| `/api/health` | GET | Health check |
-| `/api/device` | GET | Device info (CPU/CUDA) |
-| `/health` | GET | Docker health check |
-| `/docs` | GET | FastAPI Swagger UI |
-
-### Example: Generate Data
 ```bash
+# CPU
+docker compose up --build
+
+# GPU (requires NVIDIA Container Toolkit)
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+```
+
+The Dockerfile uses multi-stage builds:
+- `cpu` target: `python:3.11-slim` + PyPI PyTorch
+- `gpu` target: `nvidia/cuda:12.1-runtime-ubuntu22.04` + CUDA PyTorch from `download.pytorch.org/whl/cu121`
+
+## Usage
+
+### Web UI
+
+Open `http://localhost:8000` (or the printed LAN URL). The interface provides:
+
+1. **Dataset tab**: Generate synthetic data or upload CSV (columns = channels, rows = timesteps)
+2. **Preprocessing tab**: Choose scaler, sequence length, horizon, train/val split, stride, augmentation
+3. **Model tab**: Select architecture (LSTM, GRU, Transformer, LSTM+Attn, GRU+Attn), configure hyperparameters
+4. **Training tab**: Set epochs, batch size, LR scheduler, early stopping, gradient clipping
+5. **Start Training**: Runs `/api/forecast`, displays live progress, renders Plotly charts on completion
+6. **Results tab**: Forecast plot (historical + predictions + future), training curves (log-scale loss/MAE/RMSE)
+
+### REST API
+
+```bash
+# Generate synthetic data
 curl -X POST http://localhost:8000/api/generate \
   -H "Content-Type: application/json" \
   -d '{"num_channels": 3, "num_timesteps": 400, "pattern": "mixed", "seed": 42}'
-```
 
-### Example: Forecast
-```bash
+# Train and forecast (with custom config)
 curl -X POST http://localhost:8000/api/forecast \
   -H "Content-Type: application/json" \
   -d '{
@@ -183,42 +221,92 @@ curl -X POST http://localhost:8000/api/forecast \
     "model": {"model_type": "lstm", "hidden_size": 128, "num_layers": 3},
     "forecast_steps": 20
   }'
+
+# Health check
+curl http://localhost:8000/api/health
+
+# Device info
+curl http://localhost:8000/api/device
+
+# Plotly JSON for custom rendering
+curl -X POST http://localhost:8000/api/plot/forecast -d '{"data": [...]}'
+curl -X POST http://localhost:8000/api/plot/training -d '{"data": [...]}'
 ```
 
-## 🐳 Docker Deployment
+**Key endpoints**:
 
-```bash
-# CPU-only
-docker-compose up --build
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/` | Web UI (HTML) |
+| POST | `/api/generate` | Synthetic data generation |
+| POST | `/api/forecast` | Train + forecast (blocking) |
+| POST | `/api/plot/forecast` | Forecast Plotly JSON |
+| POST | `/api/plot/training` | Training curves Plotly JSON |
+| GET | `/api/health` | Health + device |
+| GET | `/api/device` | Detailed device info |
+| GET | `/health` | Docker health check |
 
-# GPU (NVIDIA Container Toolkit required)
-docker-compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+## Data Format
+
+Input data: **2D array** `[timesteps, channels]` (JSON list of lists). Example 3-channel, 5-timestep:
+
+```json
+[[0.1, 0.2, 0.3], [0.2, 0.3, 0.4], [0.3, 0.4, 0.5], [0.4, 0.5, 0.6], [0.5, 0.6, 0.7]]
 ```
 
-The Docker image uses the same `run_app.bat` logic for CUDA detection on Windows containers, or you can pre-bake CUDA PyTorch in the Dockerfile for Linux.
+CSV upload: header row optional, columns = channels.
 
-## ⚙️ Configuration
+## Model Configuration
 
-Environment variables (`.env` file, copy from `.env.example`):
+All models share `ModelConfig` (see `src/models/config.py`). Architecture-specific fields are ignored by models that don't use them.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `HOST` | `0.0.0.0` | Server bind address |
-| `PORT` | `8000` | Server port |
-| `LOG_LEVEL` | `info` | Logging level |
-| `DEVICE` | `auto` | `auto` \| `cuda` \| `cpu` |
-| `DEFAULT_MODEL_TYPE` | `lstm` | Default model architecture |
-| `DEFAULT_HIDDEN_SIZE` | `128` | Default hidden dimension |
-| `DEFAULT_NUM_LAYERS` | `3` | Default number of layers |
-| `DEFAULT_DROPOUT` | `0.2` | Default dropout rate |
-| `DEFAULT_LEARNING_RATE` | `0.001` | Default learning rate |
-| `DEFAULT_BATCH_SIZE` | `32` | Default batch size |
-| `DEFAULT_EPOCHS` | `100` | Default training epochs |
-| `DEFAULT_SEQUENCE_LENGTH` | `50` | Default input window |
-| `DEFAULT_FORECAST_HORIZON` | `20` | Default prediction horizon |
-| `DEFAULT_TRAIN_SPLIT` | `0.8` | Default train fraction |
+| Parameter | Type | Default | Applies To |
+|-----------|------|---------|------------|
+| `model_type` | `lstm\|gru\|transformer\|lstm_attn\|gru_attn` | `lstm` | All |
+| `hidden_size` | int | 128 | All |
+| `num_layers` | int | 3 | All |
+| `dropout` | float | 0.2 | All |
+| `forecast_horizon` | int | 20 | All |
+| `use_layer_norm` | bool | true | LSTM/GRU |
+| `use_residual` | bool | true | LSTM/GRU |
+| `bidirectional` | bool | false | LSTM/GRU |
+| `activation` | `relu\|gelu\|tanh\|silu` | `gelu` | LSTM/GRU |
+| `attention_type` | `none\|self\|cross\|multi_scale` | `self` | LSTM/GRU (attn variants) |
+| `output_head_type` | `linear\|mlp\|residual` | `mlp` | All |
+| `nhead` | int | 8 | Transformer |
+| `dim_feedforward` | int | 512 | Transformer |
+| `transformer_layers` | int | 4 | Transformer |
+| `transformer_dropout` | float | 0.1 | Transformer |
+| `use_transformer_decoder` | bool | true | Transformer |
+| `learnable_pos_enc` | bool | false | Transformer |
 
-## 🧪 Testing
+## Training Configuration
+
+| Parameter | Type | Default |
+|-----------|------|---------|
+| `learning_rate` | float | 0.001 |
+| `weight_decay` | float | 1e-4 |
+| `epochs` | int | 100 |
+| `batch_size` | int | 32 |
+| `patience` | int | 15 |
+| `min_delta` | float | 1e-5 |
+| `scheduler` | `cosine\|plateau\|onecycle\|none` | `plateau` |
+| `gradient_clip` | float | 1.0 |
+
+## Preprocessing Configuration
+
+| Parameter | Type | Default |
+|-----------|------|---------|
+| `scaler_type` | `standard\|minmax\|robust\|none\|differencing` | `standard` |
+| `sequence_length` | int | 50 |
+| `forecast_horizon` | int | 20 |
+| `train_split` | float | 0.8 |
+| `val_split` | float | 0.1 |
+| `stride` | int | 1 |
+| `augment_train` | bool | false |
+| `noise_std` | float | 0.01 |
+
+## Testing
 
 ```bash
 # Python tests (pytest)
@@ -227,104 +315,24 @@ uv run pytest tests/ -v
 # JavaScript tests (Node.js --test)
 node --test tests/charts.test.mjs tests/api.test.mjs
 
-# All tests
+# All
 uv run pytest tests/ -q && node --test tests/charts.test.mjs tests/api.test.mjs
 ```
 
-**Test Coverage:**
+**Coverage**:
 - 49 Python tests: model registry, config validation, forward passes, training loop, legacy imports, data preprocessing
 - 42 JavaScript tests: CSV parsing, data validation, Plotly trace sanitization, chart builders, layouts, regression tests for Plotly 2.27 crashes
 
-## 📁 Project Structure
+## Known Limitations
 
-```
-timeseries-forecast/
-├── .github/                    # GitHub workflows (CI/CD)
-├── docs/                       # Technical documentation
-│   ├── index.html              # Documentation hub
-│   ├── architecture/           # Architecture diagrams & deep-dives
-│   ├── data-flow/              # Data preprocessing & pipeline
-│   ├── models/                 # Model architecture references
-│   └── training/               # Training pipeline & metrics
-├── scripts/                    # Utility scripts
-├── src/
-│   ├── main.py                 # FastAPI entry point
-│   ├── config.py               # Pydantic settings (.env)
-│   ├── models/
-│   │   ├── base.py             # Shared components (LayerNorm, Residual, Attention, OutputHead)
-│   │   ├── config.py           # ModelConfig dataclass
-│   │   ├── lstm.py             # LSTMForecaster (+ attention variant)
-│   │   ├── gru.py              # GRUForecaster (+ attention variant)
-│   │   ├── transformer.py      # TransformerForecaster (encoder/encoder-decoder)
-│   │   ├── factory.py          # MODEL_REGISTRY + create_model()
-│   │   ├── forecasting.py      # Backward-compat facade
-│   │   └── trainer.py          # ForecastingTrainer (training loop, schedulers, checkpoints)
-│   ├── data/
-│   │   ├── generator.py        # Synthetic data generation
-│   │   ├── preprocessing.py    # Scaling, differencing, sequences, splits
-│   │   └── dataset.py          # PyTorch Dataset/DataLoader
-│   ├── api/
-│   │   ├── routes.py           # FastAPI endpoints
-│   │   └── schemas.py          # Pydantic request/response models
-│   ├── utils/
-│   │   ├── device.py           # CUDA/CPU device manager
-│   │   └── visualization.py    # Plotly figure creation
-│   ├── static/
-│   │   ├── app.js              # Main UI logic (ES modules)
-│   │   ├── api.js              # API client + CSV parsing
-│   │   ├── charts.js           # Plotly builders + validation (DOM-free, tested)
-│   │   └── styles.css          # UI styles
-│   └── templates/
-│       └── index.html          # Jinja2 template for web UI
-├── tests/
-│   ├── test_models.py          # Model architecture tests
-│   ├── test_app.py             # API integration tests
-│   ├── test_visualization.py   # Plotly visualization tests
-│   ├── charts.test.mjs         # JS chart builder tests
-│   └── api.test.mjs            # JS API utility tests
-├── .env.example                # Example environment config
-├── .gitignore                  # Comprehensive ignore rules
-├── pyproject.toml              # Project metadata, dependencies, tool config
-├── uv.lock                     # Locked dependencies (uv)
-├── requirements.txt            # pip-compatible requirements
-├── Dockerfile                  # Container image
-├── docker-compose.yml          # CPU deployment
-├── docker-compose.gpu.yml      # GPU override
-├── run_app.bat                 # Windows GPU-aware launcher
-└── README.md                   # This file
-```
+1. **Blocking training**: `/api/forecast` runs the full training loop synchronously in the request handler. No WebSocket/SSE progress streaming; the UI simulates progress.
+2. **Single-process**: No worker pool, message queue, or distributed training. One request at a time in development mode.
+3. **Memory**: Entire dataset loaded into RAM; no streaming/chunked preprocessing for large files.
+4. **CUDA version coupling**: GPU Docker target hardcodes CUDA 12.1; host driver must be ≥ 525.60.13.
+5. **No model persistence API**: Checkpoints saved to `checkpoints/best_model.pt` but no REST endpoint to load/resume.
+6. **Single-node only**: No multi-GPU (DataParallel/DDP) or distributed training support.
+7. **Plotly version**: Tested against 7.2+; older versions may have trace validation issues.
 
-## 🔬 Technical Deep Dive
+## License
 
-See the **[documentation](./docs/index.html)** for detailed guides on:
-
-- **System Architecture** — Component interaction, data flow, async boundaries
-- **Time-Series Preprocessing** — Per-channel scaling, differencing, sequence generation, train/val/test splits
-- **Model Architectures** — LSTM/GRU/Transformer internals, attention mechanisms, output heads
-- **Training Pipeline** — Optimizers, schedulers, early stopping, checkpointing, metrics
-- **GPU Acceleration** — Device detection, CUDA version requirements, memory management
-- **Frontend Architecture** — ES modules, Plotly safety, state management, chart rendering
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/my-feature`
-3. Make changes with tests
-4. Run the test suite: `uv run pytest tests/ -q && node --test tests/charts.test.mjs tests/api.test.mjs`
-5. Submit a Pull Request
-
-**Code Style:**
-- Python: `ruff` (line-length=100, target-version=py311)
-- Type checking: `mypy` (strict-ish)
-- JavaScript: ES modules, no build step required
-
-## 📄 License
-
-MIT License — see [LICENSE](LICENSE) for details.
-
-## 🙏 Acknowledgments
-
-- [PyTorch](https://pytorch.org/) for the deep learning framework
-- [FastAPI](https://fastapi.tiangolo.com/) for the web framework
-- [Plotly.js](https://plotly.com/javascript/) for interactive visualizations
-- [uv](https://github.com/astral-sh/uv) for fast Python packaging
+MIT
