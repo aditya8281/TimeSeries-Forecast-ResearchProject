@@ -1149,17 +1149,35 @@ function bindEvents() {
     btn.addEventListener('click', () => switchMainTab(btn.dataset.tab));
   });
   
-  // Mobile sidebar toggle
+  // Sidebar toggle (works on both mobile and desktop)
   els.sidebarToggle.addEventListener('click', () => {
-    state.sidebarOpen = !state.sidebarOpen;
-    els.appSidebar.classList.toggle('open', state.sidebarOpen);
-    els.sidebarToggle.setAttribute('aria-expanded', state.sidebarOpen);
+    const isMobile = window.innerWidth <= 1024;
+    if (isMobile) {
+      state.sidebarOpen = !state.sidebarOpen;
+      els.appSidebar.classList.toggle('open', state.sidebarOpen);
+      els.sidebarToggle.setAttribute('aria-expanded', state.sidebarOpen);
+    } else {
+      // Desktop: toggle collapsed state
+      const isCollapsed = els.appSidebar.classList.toggle('collapsed');
+      document.querySelector('.app').classList.toggle('sidebar-collapsed', isCollapsed);
+      els.sidebarToggle.setAttribute('aria-expanded', !isCollapsed);
+      els.sidebarToggle.setAttribute('aria-label', isCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    }
   });
   
   els.sidebarClose.addEventListener('click', () => {
-    state.sidebarOpen = false;
-    els.appSidebar.classList.remove('open');
-    els.sidebarToggle.setAttribute('aria-expanded', 'false');
+    const isMobile = window.innerWidth <= 1024;
+    if (isMobile) {
+      state.sidebarOpen = false;
+      els.appSidebar.classList.remove('open');
+      els.sidebarToggle.setAttribute('aria-expanded', 'false');
+    } else {
+      // Desktop: expand sidebar
+      els.appSidebar.classList.remove('collapsed');
+      document.querySelector('.app').classList.remove('sidebar-collapsed');
+      els.sidebarToggle.setAttribute('aria-expanded', 'true');
+      els.sidebarToggle.setAttribute('aria-label', 'Collapse sidebar');
+    }
   });
   
   // Docs button - navigate to /docs
