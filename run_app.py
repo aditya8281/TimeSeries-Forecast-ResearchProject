@@ -96,19 +96,64 @@ def find_free_port(start: int = 8000, max_tries: int = 100) -> int:
             continue
     raise RuntimeError(f"No free port in range {start}-{start+max_tries}")
 
+def find_uv() -> Optional[str]:
+    """Find uv executable with platform-specific search."""
+    # Try PATH first
+    for path in os.environ.get("PATH", "").split(os.pathsep):
+        uv_path = Path(path) / ("uv.exe" if os.name == "nt" else "uv")
+        if uv_path.exists():
+            return str(uv_path)
+    
+    # Common install locations
+    if os.name == "nt":
+        candidates = [
+            Path(os.environ.get("LOCALAPPDATA", "")) / "uv" / "uv.exe",
+            Path(os.environ.get("USERPROFILE", "")) / ".cargo" / "bin" / "uv.exe",
+            Path("C:/Program Files/uv/uv.exe"),
+        ]
+    else:
+        candidates = [
+            Path.home() / ".cargo" / "bin" / "uv",
+            Path.home() / ".local" / "bin" / "uv",
+            Path("/usr/local/bin/uv"),
+            Path("/opt/homebrew/bin/uv"),
+        ]
+    
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    
+    return None
+
+
 def check_uv() -> bool:
     """Check if uv is available."""
-    code, _, _ = run_cmd(["uv", "--version"])
-    return code == 0
+    return find_uv() is not None
+
 
 def install_uv() -> bool:
-    """Install uv via pip."""
+    """Install uv using the official installer script (works on all platforms)."""
     log_info("Installing uv...")
-    code, out, err = run_cmd([sys.executable, "-m", "pip", "install", "uv"])
+    if os.name == "nt":
+        # Windows: use PowerShell to download and run installer
+        code, out, err = run_cmd([
+            "powershell", "-Command",
+            "irm https://astral.sh/uv/install.ps1 | iex"
+        ], capture=False)
+    else:
+        # Linux/macOS: use curl + sh
+        code, out, err = run_cmd([
+            "sh", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"
+        ], capture=False)
+    
     if code == 0:
-        log_ok("uv installed")
-        return True
+        # Verify installation by checking if uv is now findable
+        if find_uv():
+            log_ok("uv installed")
+            return True
+    
     log_error(f"Failed to install uv: {err}")
+    log_error("Please install uv manually: https://github.com/astral-sh/uv")
     return False
 
 def detect_os() -> str:
@@ -246,8 +291,12 @@ def create_venv(project_root: Path, python_exe: str) -> bool:
 def install_dependencies(project_root: Path) -> bool:
     """Install dependencies using uv pip into the venv."""
     log_info("Installing dependencies with uv...")
+    uv_path = find_uv()
+    if not uv_path:
+        log_error("uv not found. Please install uv first.")
+        return False
     # uv pip install will automatically use the project's .venv
-    code, out, err = run_cmd(["uv", "pip", "install", "-e", "."], cwd=project_root, capture=False)
+    code, out, err = run_cmd([uv_path, "pip", "install", "-e", "."], cwd=project_root, capture=False)
     if code == 0:
         log_ok("Dependencies installed")
         return True
