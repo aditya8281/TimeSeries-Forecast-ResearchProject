@@ -4,6 +4,11 @@ services:
       context: .
       dockerfile: Dockerfile
       target: gpu
+      args:
+        CUDA_VERSION: ${CUDA_VERSION:-12.1}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.11}
+        CUDA_INDEX_URL: ${CUDA_INDEX_URL:-https://download.pytorch.org/whl/cu121}
     deploy:
       resources:
         reservations:
@@ -15,3 +20,44 @@ services:
       - DEVICE=cuda
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - HOST=0.0.0.0
+      - PORT=8000
+      - LOG_LEVEL=info
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    profiles: ["gpu"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # CPU fallback service for when GPU is not available
+  app-cpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cpu
+      args:
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.11}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DEVICE=cpu
+      - HOST=0.0.0.0
+      - PORT=8000
+      - LOG_LEVEL=info
+    restart: unless-stopped
+    profiles: ["cpu"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

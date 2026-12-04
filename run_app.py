@@ -4,7 +4,7 @@ Cross-platform startup script for Time-Series Forecasting application.
 
 Features:
 - OS detection (Windows/Linux/macOS)
-- GPU detection with CUDA support check
+- GPU detection with CUDA/MPS support check
 - Interactive CUDA PyTorch installation prompt
 - Dependency verification and installation via uv
 - Dynamic port allocation
@@ -25,6 +25,26 @@ import urllib.request
 from pathlib import Path
 from typing import Optional, Tuple, List
 
+# Import platform abstraction layer
+from src.utils.platform import (
+    get_platform,
+    is_windows,
+    is_macos,
+    is_linux,
+    get_venv_python,
+    remove_venv,
+    create_venv,
+    find_uv,
+    check_uv,
+    install_uv,
+    detect_gpu,
+    get_cuda_index_url,
+    get_cuda_version_from_system,
+    is_wsl2,
+    setup_colors,
+    run_cmd,
+)
+
 # ─── Colors ──────────────────────────────────────────────────────────────
 class Colors:
     HEADER = '\033[95m'
@@ -42,15 +62,6 @@ class Colors:
         Colors.HEADER = Colors.BLUE = Colors.CYAN = Colors.GREEN = ''
         Colors.YELLOW = Colors.RED = Colors.BOLD = Colors.UNDERLINE = Colors.END = ''
 
-if platform.system() == 'Windows':
-    # Windows cmd/PowerShell may not support ANSI by default
-    try:
-        import ctypes
-        kernel32 = ctypes.windll.kernel32
-        kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
-    except Exception:
-        Colors.disable()
-
 
 # ─── Helpers ─────────────────────────────────────────────────────────────
 def log_info(msg: str): print(f"{Colors.CYAN}[INFO]{Colors.END} {msg}")
@@ -58,19 +69,6 @@ def log_ok(msg: str): print(f"{Colors.GREEN}[OK]{Colors.END} {msg}")
 def log_warn(msg: str): print(f"{Colors.YELLOW}[WARN]{Colors.END} {msg}")
 def log_error(msg: str): print(f"{Colors.RED}[ERROR]{Colors.END} {msg}")
 def log_step(msg: str): print(f"\n{Colors.BLUE}{'='*60}{Colors.END}\n{Colors.BOLD}{msg}{Colors.END}\n{Colors.BLUE}{'='*60}{Colors.END}")
-
-def run_cmd(cmd: List[str], cwd: Optional[Path] = None, capture: bool = True) -> Tuple[int, str, str]:
-    """Run command, return (exit_code, stdout, stderr)."""
-    try:
-        result = subprocess.run(cmd, cwd=cwd, capture_output=capture, text=True, check=False)
-        if capture:
-            return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
-        else:
-            return result.returncode, "", ""
-    except FileNotFoundError:
-        return -1, '', f"Command not found: {cmd[0]}"
-    except Exception as e:
-        return -1, '', str(e)
 
 def get_lan_ip() -> str:
     """Get the primary LAN IP address."""
@@ -95,123 +93,6 @@ def find_free_port(start: int = 8000, max_tries: int = 100) -> int:
         except OSError:
             continue
     raise RuntimeError(f"No free port in range {start}-{start+max_tries}")
-
-def find_uv() -> Optional[str]:
-    """Find uv executable with platform-specific search."""
-    # Try PATH first
-    for path in os.environ.get("PATH", "").split(os.pathsep):
-        uv_path = Path(path) / ("uv.exe" if os.name == "nt" else "uv")
-        if uv_path.exists():
-            return str(uv_path)
-    
-    # Common install locations
-    if os.name == "nt":
-        candidates = [
-            Path(os.environ.get("LOCALAPPDATA", "")) / "uv" / "uv.exe",
-            Path(os.environ.get("USERPROFILE", "")) / ".cargo" / "bin" / "uv.exe",
-            Path("C:/Program Files/uv/uv.exe"),
-        ]
-    else:
-        candidates = [
-            Path.home() / ".cargo" / "bin" / "uv",
-            Path.home() / ".local" / "bin" / "uv",
-            Path("/usr/local/bin/uv"),
-            Path("/opt/homebrew/bin/uv"),
-        ]
-    
-    for candidate in candidates:
-        if candidate.exists():
-            return str(candidate)
-    
-    return None
-
-
-def check_uv() -> bool:
-    """Check if uv is available."""
-    return find_uv() is not None
-
-
-def install_uv() -> bool:
-    """Install uv using the official installer script (works on all platforms)."""
-    log_info("Installing uv...")
-    if os.name == "nt":
-        # Windows: use PowerShell to download and run installer
-        code, out, err = run_cmd([
-            "powershell", "-Command",
-            "irm https://astral.sh/uv/install.ps1 | iex"
-        ], capture=False)
-    else:
-        # Linux/macOS: use curl + sh
-        code, out, err = run_cmd([
-            "sh", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"
-        ], capture=False)
-    
-    if code == 0:
-        # Verify installation by checking if uv is now findable
-        if find_uv():
-            log_ok("uv installed")
-            return True
-    
-    log_error(f"Failed to install uv: {err}")
-    log_error("Please install uv manually: https://github.com/astral-sh/uv")
-    return False
-
-def detect_os() -> str:
-    """Return 'windows', 'linux', or 'darwin'."""
-    system = platform.system().lower()
-    if system == 'windows':
-        return 'windows'
-    elif system == 'darwin':
-        return 'darwin'
-    return 'linux'
-
-def detect_gpu() -> Tuple[bool, str, Optional[str]]:
-    """
-    Detect GPU and CUDA availability.
-    Returns: (has_gpu, gpu_name, cuda_version_or_None)
-    """
-    os_name = detect_os()
-
-    # 1) Try nvidia-smi (works on Windows/Linux if driver installed)
-    code, out, _ = run_cmd(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"])
-    if code == 0 and out.strip():
-        lines = out.strip().split('\n')
-        gpu_name = lines[0].split(',')[0].strip()
-        return True, gpu_name, None
-
-    # 2) Try PyTorch CUDA detection (if torch installed)
-    try:
-        import torch
-        if torch.cuda.is_available():
-            gpu_name = torch.cuda.get_device_name(0)
-            cuda_ver = torch.version.cuda
-            return True, gpu_name, cuda_ver
-    except ImportError:
-        pass
-
-    # 3) macOS Metal (Apple Silicon)
-    if os_name == 'darwin' and platform.processor() == 'arm':
-        try:
-            import torch
-            if torch.backends.mps.is_available():
-                return True, "Apple Silicon (MPS)", "mps"
-        except ImportError:
-            pass
-
-    return False, "None detected", None
-
-def get_cuda_index_url(cuda_version: Optional[str] = None) -> str:
-    """
-    Return the PyTorch index URL for the given CUDA version.
-    Defaults to cu121 (widely compatible).
-    """
-    if cuda_version:
-        major_minor = cuda_version.split('.')[:2]
-        if len(major_minor) == 2:
-            cu = f"cu{major_minor[0]}{major_minor[1]}"
-            return f"https://download.pytorch.org/whl/{cu}"
-    # Default fallback
-    return "https://download.pytorch.org/whl/cu121"
 
 def check_pytorch_cuda() -> Tuple[bool, str, bool]:
     """
@@ -241,52 +122,6 @@ def install_pytorch(cuda: bool, index_url: Optional[str] = None) -> bool:
         return True
     log_error(f"PyTorch installation failed: {err}")
     return False
-
-def create_venv(project_root: Path, python_exe: str) -> bool:
-    """Create a virtual environment using Python's built-in venv module."""
-    venv_path = project_root / ".venv"
-    pyvenv_cfg = venv_path / "pyvenv.cfg"
-    
-    if venv_path.exists() and pyvenv_cfg.exists():
-        log_info("Virtual environment already exists")
-        return True
-    
-    if venv_path.exists():
-        log_warn("Found incomplete venv, recreating...")
-        # Try to remove the incomplete venv
-        if os.name == "nt":
-            # On Windows, try multiple approaches to remove locked directory
-            # First try cmd rmdir
-            run_cmd(["cmd", "/c", "rmdir", "/s", "/q", str(venv_path)], capture=False)
-            # If that fails, try PowerShell with force
-            if venv_path.exists():
-                run_cmd(["powershell", "-Command", f"Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '{venv_path}'"], capture=False)
-            # If still exists, try rename approach
-            if venv_path.exists():
-                old_path = venv_path.with_name(".venv_old")
-                if old_path.exists():
-                    run_cmd(["cmd", "/c", "rmdir", "/s", "/q", str(old_path)], capture=False)
-                try:
-                    venv_path.rename(old_path)
-                except Exception:
-                    pass
-        else:
-            import shutil
-            try:
-                shutil.rmtree(venv_path)
-            except Exception as e:
-                log_error(f"Failed to remove incomplete venv: {e}")
-                return False
-    
-    log_info("Creating virtual environment with Python's venv module...")
-    # Use Python's built-in venv module - most reliable cross-platform
-    code, out, err = run_cmd([python_exe, "-m", "venv", ".venv", "--clear"], cwd=project_root, capture=False)
-    if code == 0:
-        log_ok("Virtual environment created")
-        return True
-    log_error(f"Failed to create venv: {err}")
-    return False
-
 
 def install_dependencies(project_root: Path) -> bool:
     """Install dependencies using uv pip into the venv."""
@@ -341,8 +176,8 @@ def main():
     parser.add_argument("--skip-deps", action="store_true", help="Skip dependency sync")
     args = parser.parse_args()
 
-    # Disable colors if not a TTY or forced
-    if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+    # Setup colors based on terminal capabilities
+    if not setup_colors() or not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
         Colors.disable()
 
     project_root = Path(__file__).parent.absolute()
@@ -356,7 +191,7 @@ def main():
 
     # 1) OS Detection
     log_step("1. Environment Detection")
-    os_name = detect_os()
+    os_name = get_platform()
     log_info(f"OS: {platform.system()} {platform.release()} ({os_name})")
     log_info(f"Python: {sys.version.split()[0]}")
 
@@ -394,11 +229,8 @@ def main():
     else:
         log_step("5. Dependency Setup (skipped)")
 
-    # Determine venv python path
-    if os.name == "nt":
-        venv_python = str(project_root / ".venv" / "Scripts" / "python.exe")
-    else:
-        venv_python = str(project_root / ".venv" / "bin" / "python")
+    # Determine venv python path using platform abstraction
+    venv_python = str(get_venv_python(project_root))
 
     # 6) PyTorch / CUDA Decision & Upgrade
     log_step("6. PyTorch & CUDA Setup")
@@ -420,8 +252,11 @@ def main():
             log_ok("CUDA PyTorch already installed in .venv — good to go!")
             want_cuda = True
         else:
+            # Dynamic CUDA index URL based on detected version
+            cuda_version = get_cuda_version_from_system()
             cuda_idx_url = get_cuda_index_url(cuda_driver_ver)
             print(f"\n{Colors.YELLOW}A GPU is available but PyTorch in .venv is CPU-only.{Colors.END}")
+            print(f"Detected CUDA version: {cuda_version or 'unknown'}")
             print(f"CUDA index URL: {cuda_idx_url}")
             if args.auto_yes:
                 want_cuda = True

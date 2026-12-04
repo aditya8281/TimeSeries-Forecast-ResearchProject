@@ -14,9 +14,9 @@ logger = logging.getLogger(__name__)
 
 
 class DeviceManager:
-    """Manages device selection (CUDA/CPU) with automatic detection."""
+    """Manages device selection (CUDA/MPS/CPU) with automatic detection."""
 
-    def __init__(self, preferred_device: Literal["auto", "cuda", "cpu"] = "auto"):
+    def __init__(self, preferred_device: Literal["auto", "cuda", "mps", "cpu"] = "auto"):
         self.preferred_device = preferred_device
         self._device: torch.device | None = None
         self._device_info: dict = {}
@@ -42,12 +42,27 @@ class DeviceManager:
         # Check if CUDA is available
         cuda_available = torch.cuda.is_available()
 
+        # Check if MPS is available (macOS Apple Silicon)
+        mps_available = False
+        if platform.system() == "darwin" and platform.processor() == "arm":
+            try:
+                mps_available = torch.backends.mps.is_available()
+            except Exception:
+                pass
+
         if self.preferred_device == "cuda":
             if cuda_available:
                 device = torch.device("cuda")
                 logger.info("Using CUDA device: %s", torch.cuda.get_device_name(0))
             else:
                 logger.warning("CUDA requested but not available, falling back to CPU")
+                device = torch.device("cpu")
+        elif self.preferred_device == "mps":
+            if mps_available:
+                device = torch.device("mps")
+                logger.info("Using MPS device (Apple Silicon)")
+            else:
+                logger.warning("MPS requested but not available, falling back to CPU")
                 device = torch.device("cpu")
         elif self.preferred_device == "cpu":
             device = torch.device("cpu")
@@ -56,9 +71,12 @@ class DeviceManager:
             if cuda_available:
                 device = torch.device("cuda")
                 logger.info("Auto-detected CUDA device: %s", torch.cuda.get_device_name(0))
+            elif mps_available:
+                device = torch.device("mps")
+                logger.info("Auto-detected MPS device (Apple Silicon)")
             else:
                 device = torch.device("cpu")
-                logger.info("CUDA not available, using CPU")
+                logger.info("CUDA/MPS not available, using CPU")
 
         return device
 
@@ -81,6 +99,10 @@ class DeviceManager:
                 "memory_reserved": torch.cuda.memory_reserved(0),
                 "max_memory_allocated": torch.cuda.max_memory_allocated(0),
             })
+        elif self.device.type == "mps":
+            info.update({
+                "device_name": "Apple Silicon (MPS)",
+            })
         else:
             info.update({
                 "cpu_count": os.cpu_count(),
@@ -97,11 +119,15 @@ class DeviceManager:
         """Empty CUDA cache if using GPU."""
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+        elif self.device.type == "mps":
+            torch.mps.empty_cache()
 
     def synchronize(self) -> None:
-        """Synchronize CUDA operations if using GPU."""
+        """Synchronize CUDA/MPS operations if using GPU."""
         if self.device.type == "cuda":
             torch.cuda.synchronize()
+        elif self.device.type == "mps":
+            torch.mps.synchronize()
 
 
 # Global device manager instance

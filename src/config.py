@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "info"
 
-    # Device settings
-    device: Literal["auto", "cuda", "cpu"] = "auto"
+    # Device settings - supports auto, cuda, mps (Apple Silicon), cpu
+    device: Literal["auto", "cuda", "mps", "cpu"] = "auto"
 
     # Default model settings
     default_model_type: Literal["lstm", "gru", "transformer"] = "lstm"

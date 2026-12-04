@@ -19,9 +19,36 @@ def run_command(cmd: list[str], cwd: Path | None = None) -> bool:
         return False
 
 
+def detect_os() -> str:
+    """Return 'windows', 'linux', or 'darwin'."""
+    system = sys.platform.lower()
+    if system.startswith('win'):
+        return 'windows'
+    elif system == 'darwin':
+        return 'darwin'
+    return 'linux'
+
+
+def get_cuda_install_hint(os_name: str) -> str:
+    """Get platform-appropriate CUDA install hint."""
+    if os_name == 'windows':
+        return ("       For GPU support run run_app.py (Windows) - it detects the GPU\n"
+                "       and offers to install CUDA PyTorch, or install manually:\n"
+                "       uv pip install torch --index-url https://download.pytorch.org/whl/cu121")
+    elif os_name == 'darwin':
+        return ("       For GPU support on Apple Silicon, run run_app.py - it detects MPS (Metal)\n"
+                "       and uses it automatically. No CUDA installation needed on macOS.")
+    else:
+        return ("       For GPU support run run_app.py - it detects the GPU\n"
+                "       and offers to install CUDA PyTorch, or install manually:\n"
+                "       uv pip install torch --index-url https://download.pytorch.org/whl/cu121")
+
+
 def main():
     project_root = Path(__file__).parent.parent
     os.chdir(project_root)
+
+    os_name = detect_os()
 
     print("=" * 60)
     print("Time-Series Forecasting Application Setup")
@@ -59,17 +86,18 @@ def main():
         return 1
     print("[OK] Dependencies installed")
 
-    # Check for CUDA and offer GPU installation
+    # Check for CUDA/MPS and offer GPU installation
     try:
         import torch
         if torch.cuda.is_available():
             print(f"[OK] CUDA available: {torch.cuda.get_device_name(0)}")
             print(f"  CUDA Version: {torch.version.cuda}")
+        elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available() and sys.platform == 'darwin':
+            print("[OK] MPS (Metal Performance Shaders) available on Apple Silicon")
+            print("  GPU acceleration enabled via MPS")
         else:
-            print("[INFO] CUDA not available with current PyTorch installation")
-            print("       For GPU support run run_app.bat (Windows) - it detects the GPU")
-            print("       and offers to install CUDA PyTorch, or install manually:")
-            print("       uv pip install torch --index-url https://download.pytorch.org/whl/cu132")
+            print("[INFO] GPU acceleration not available with current PyTorch installation")
+            print(get_cuda_install_hint(os_name))
     except ImportError:
         print("[INFO] PyTorch not yet installed (will be installed via uv sync)")
 
@@ -81,7 +109,10 @@ def main():
     print("\nOr with Docker:")
     print("  docker-compose up --build")
     print("\nFor GPU support:")
-    print("  docker-compose -f docker-compose.yml -f docker-compose.gpu.yml up --build")
+    if os_name == 'darwin':
+        print("  docker-compose up --build  # Uses MPS on Apple Silicon")
+    else:
+        print("  docker-compose -f docker-compose.yml -f docker-compose.gpu.yml up --build")
     print("\nThen open http://localhost:8000 in your browser")
 
     return 0
