@@ -84,7 +84,6 @@ $RECYCLE.BIN/
 *.hdf5
 *.npz
 *.npy
-data/
 datasets/
 *.db
 *.sqlite
