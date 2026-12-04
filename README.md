@@ -30,8 +30,8 @@ FastAPI web application for multivariate time-series forecasting with GPU accele
 
 ```bash
 # Clone and install
-git clone <repository-url>
-cd timeseries-forecast
+git clone https://github.com/aditya8281/TimeSeries-Forecast-ResearchProject
+cd TimeSeries-Forecast-ResearchProject
 uv sync
 
 # Run (interactive GPU detection)
